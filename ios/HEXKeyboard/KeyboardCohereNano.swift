@@ -243,12 +243,12 @@ final class KeyboardCohereNano {
         do {
             let runtime = loaded.runtime
             let tokenID = choice.tokenID
-            let text = try await Task.detached(priority: .userInitiated) {
+            let transcript = try await Task.detached(priority: .userInitiated) {
                 try runtime.transcribe(audioURL: url, languageTokenID: tokenID)
             }.value
             let seconds = Date().timeIntervalSince(started)
             let peak = sampler.stop()
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return fallback("heard nothing") }
             let after = KeyboardParakeet.memory()
             KeyboardProbeLog.shared.write(String(
@@ -265,9 +265,12 @@ final class KeyboardCohereNano {
                 audioSeconds,
                 KeyboardParakeet.mb(after.neural)
             ))
+            let heardIn = transcript.detectedLanguage.flatMap {
+                CohereNanoSettings.resolvedDetectedLanguage(code: $0, dictation: choice.language)
+            }
             return KeyboardParakeet.Transcript(
                 text: trimmed,
-                language: SpeechLanguage(locale: Locale(identifier: choice.language), module: .speech),
+                language: SpeechLanguage(locale: Locale(identifier: heardIn ?? choice.language), module: .speech),
                 engine: Self.engineName
             )
         } catch {

@@ -41,6 +41,9 @@ actor CohereNanoTranscriber: LocalTranscribing {
     nonisolated let engine: DictationEngine = .cohereNano
     let languageIdentifier: String
     let languageTokenID: Int32
+    /// On Automatic, the language the model heard when it isn't `languageIdentifier`'s
+    /// (`CohereNanoSettings.resolvedDetectedLanguage`).
+    private(set) var lastTranscriptLanguage: String?
     private var runtime: CohereNanoRuntime?
 
     init(language: String, tokenID: Int32) {
@@ -117,16 +120,20 @@ actor CohereNanoTranscriber: LocalTranscribing {
     }
 
     func transcribe(_ audioURL: URL) async throws -> String {
+        lastTranscriptLanguage = nil
         guard let runtime else {
             throw TranscriberError.notPrepared
         }
         let tokenID = languageTokenID
-        let text = try await Task.detached(priority: .userInitiated) {
+        let transcript = try await Task.detached(priority: .userInitiated) {
             try runtime.transcribe(audioURL: audioURL, languageTokenID: tokenID)
         }.value
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw TranscriberError.emptyTranscript
+        }
+        lastTranscriptLanguage = transcript.detectedLanguage.flatMap {
+            CohereNanoSettings.resolvedDetectedLanguage(code: $0, dictation: languageIdentifier)
         }
         return trimmed
     }

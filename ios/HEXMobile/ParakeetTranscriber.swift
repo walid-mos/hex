@@ -14,7 +14,8 @@ protocol LocalTranscribing: Actor {
     var languageIdentifier: String { get }
     /// The language (BCP 47) the last transcript came out in when it differs from
     /// `languageIdentifier`: Labs › Two-language dictation's second language, when its
-    /// reading held most of the audio. Nil otherwise.
+    /// reading held most of the audio, or on Automatic the language Labs › 14-language speech
+    /// model heard. Nil otherwise.
     var lastTranscriptLanguage: String? { get }
 
     func prepare(

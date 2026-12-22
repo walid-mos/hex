@@ -324,6 +324,26 @@ nonisolated struct CohereNanoSettings {
         return (effective, autoLanguageTokenID)
     }
 
+    /// The language (BCP 47) an Automatic dictation's steps run in when the model heard
+    /// `detectedCode` (`CohereNanoRuntime.Transcript.detectedLanguage`): nil when it shares
+    /// `dictation`'s base language, which keeps `dictation`'s region (`fr-CA`), else the
+    /// iPhone's preferred language with that code (French spacing follows its region), else
+    /// the bare ISO 639-1 code.
+    static func resolvedDetectedLanguage(
+        code detectedCode: String,
+        dictation: String,
+        preferred: [String] = DictationTranslationSettings.iPhoneLanguages
+    ) -> String? {
+        guard let heard = languageCode(of: detectedCode), heard != languageCode(of: dictation) else {
+            return nil
+        }
+        return preferred.first { languageCode(of: $0) == heard } ?? heard
+    }
+
+    private static func languageCode(of identifier: String) -> String? {
+        Locale(identifier: identifier).language.languageCode?.identifier.lowercased()
+    }
+
     func applyLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) {
         if arguments.contains(Self.launchArgument) {
             isEnabled = true

@@ -1,5 +1,6 @@
 import CoreML
 import Foundation
+import os
 
 nonisolated enum CohereNanoRuntimeError: Error, LocalizedError, Equatable {
     case invalidResourceSize(String)
@@ -50,6 +51,7 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
     /// Stops a chunk cleanly if greedy decoding emits the exact same token more than 16 times in a row.
     static let maxConsecutiveRepeat = 16
     private static let maskNegInf = Float16(-10_000.0)
+    private static let log = Logger(subsystem: "anomaly.hex.mobile", category: "cohere-nano")
 
     private let encoder: MLModel
     private let decoder: MLModel
@@ -97,10 +99,18 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
         }
     }
 
+    struct Transcript: Equatable, Sendable {
+        let text: String
+        /// On Automatic (`CohereNanoSettings.autoLanguageTokenID`), the ISO 639-1 code the model
+        /// scored highest at the prompt's language slot, when every non-empty chunk agreed
+        /// (`agreedLanguage`); nil when a language was picked or the chunks disagreed.
+        let detectedLanguage: String?
+    }
+
     func transcribe(
         audioURL: URL,
         languageTokenID: Int32 = CohereNanoSettings.autoLanguageTokenID
-    ) throws -> String {
+    ) throws -> Transcript {
         let samples = try CohereNanoFrontend.loadAudio16kMono(from: audioURL)
         return try transcribe(samples: samples, languageTokenID: languageTokenID)
     }
@@ -108,33 +118,51 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
     func transcribe(
         samples: [Float],
         languageTokenID: Int32 = CohereNanoSettings.autoLanguageTokenID
-    ) throws -> String {
-        guard !CohereNanoFrontend.isSilent(samples[...]) else { return "" }
+    ) throws -> Transcript {
+        guard !CohereNanoFrontend.isSilent(samples[...]) else {
+            return Transcript(text: "", detectedLanguage: nil)
+        }
         let chunks = CohereNanoFrontend.splitChunks(samples)
         var parts: [String] = []
         parts.reserveCapacity(chunks.count)
+        var chunkLanguages: [String?] = []
+        chunkLanguages.reserveCapacity(chunks.count)
         for chunk in chunks {
             try Task.checkCancellation()
             guard !CohereNanoFrontend.isSilent(chunk) else { continue }
-            let text = try autoreleasepool {
+            let transcript = try autoreleasepool {
                 try transcribeChunk(chunk, languageTokenID: languageTokenID)
             }
             // A pair of quotes the model wrapped a whole chunk in goes before the chunks are
             // joined, so each one is still read as the raw model text (#3716).
-            let unwrapped = CohereNanoFrontend.unwrapped(text)
+            let unwrapped = CohereNanoFrontend.unwrapped(transcript.text)
             if !unwrapped.isEmpty {
                 parts.append(unwrapped)
+                chunkLanguages.append(transcript.detectedLanguage)
             }
         }
-        return CohereNanoFrontend.joinTranscripts(parts)
+        return Transcript(
+            text: CohereNanoFrontend.joinTranscripts(parts),
+            detectedLanguage: Self.agreedLanguage(chunkLanguages)
+        )
     }
 
-    private func transcribeChunk(_ samples: ArraySlice<Float>, languageTokenID: Int32) throws -> String {
+    /// The language every non-empty chunk detected; nil for no chunk, a chunk that detected
+    /// none, or two that disagree (as desktop's pause chunks keep a language, #3783).
+    static func agreedLanguage(_ chunkLanguages: [String?]) -> String? {
+        guard let first = chunkLanguages.first, let code = first,
+              chunkLanguages.allSatisfy({ $0 == code }) else {
+            return nil
+        }
+        return code
+    }
+
+    private func transcribeChunk(_ samples: ArraySlice<Float>, languageTokenID: Int32) throws -> Transcript {
         let (melF32, validMel) = CohereNanoFrontend.extractMel(
             samples: samples,
             melFiltersTransposed: melFiltersTransposed
         )
-        guard validMel > 0 else { return "" }
+        guard validMel > 0 else { return Transcript(text: "", detectedLanguage: nil) }
 
         let melArr = try MLMultiArray(shape: [1, NSNumber(value: Self.tMel), NSNumber(value: Self.melBins)], dataType: .float16)
         let m1Arr = try MLMultiArray(shape: [1, 1, NSNumber(value: Self.tMel / 2), 1], dataType: .float16)
@@ -252,10 +280,18 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
 
         let prompt = Self.promptPrefix + [languageTokenID]
         var lastLogits: MLMultiArray?
+        var detectedLanguage: String?
         for (step, tokenID) in prompt.enumerated() {
-            lastLogits = try runStep(tokenID: Int(tokenID), step: step)
+            let logits = try runStep(tokenID: Int(tokenID), step: step)
+            // On Automatic, the logits after `<|verbatim|>` score the language slot that
+            // `<|unklang|>` fills: no extra decoder step, and the decoded text is unchanged.
+            if languageTokenID == CohereNanoSettings.autoLanguageTokenID,
+               step == Self.promptPrefix.count - 1 {
+                detectedLanguage = Self.bestLanguageCode(in: logits)
+            }
+            lastLogits = logits
         }
-        guard let initialLogits = lastLogits else { return "" }
+        guard let initialLogits = lastLogits else { return Transcript(text: "", detectedLanguage: nil) }
 
         var generated: [Int] = []
         generated.reserveCapacity(64)
@@ -278,7 +314,7 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
             nextToken = try Self.argmaxFinite(logits)
             step += 1
         }
-        return tokenizer.decode(generated)
+        return Transcript(text: tokenizer.decode(generated), detectedLanguage: detectedLanguage)
     }
 
     /// Reads one 1,024-byte row from the mmap'd `int8` table and dequantizes it with its `fp16` scale.
@@ -394,6 +430,43 @@ nonisolated final class CohereNanoRuntime: @unchecked Sendable {
             return bestIdx
         }
         throw CohereNanoRuntimeError.invalidModelShape
+    }
+
+    /// The language among `CohereNanoSettings.languageTokenIDs` the model scores highest at the
+    /// prompt's language slot, ties going to the alphabetically first code. Nil, and logged,
+    /// when the slot can't be read (too few logits, a non-finite language score, another data
+    /// type): the dictation keeps its language, and `argmaxFinite` still fails a broken decode.
+    static func bestLanguageCode(in logits: MLMultiArray) -> String? {
+        let n = logits.count
+        let stride = logits.strides.last?.intValue ?? 1
+        let score: (Int) -> Float
+        switch logits.dataType {
+        case .float16:
+            let ptr = logits.dataPointer.bindMemory(to: Float16.self, capacity: n)
+            score = { Float(ptr[$0 * stride]) }
+        case .float32:
+            let ptr = logits.dataPointer.bindMemory(to: Float.self, capacity: n)
+            score = { ptr[$0 * stride] }
+        default:
+            Self.log.error("Language slot not read: logits data type \(logits.dataType.rawValue)")
+            return nil
+        }
+        var best: (code: String, score: Float)?
+        for (code, tokenID) in CohereNanoSettings.languageTokenIDs {
+            let id = Int(tokenID)
+            guard id < n else {
+                Self.log.error("Language slot not read: \(n) logits, no token \(id) for \(code, privacy: .public)")
+                return nil
+            }
+            let value = score(id)
+            guard value.isFinite else {
+                Self.log.error("Language slot not read: non-finite score for \(code, privacy: .public)")
+                return nil
+            }
+            if let best, value < best.score || (value == best.score && code > best.code) { continue }
+            best = (code, value)
+        }
+        return best?.code
     }
 
     private static func mapFile(_ url: URL, expectedBytes: Int) throws -> Data {

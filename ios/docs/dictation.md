@@ -803,7 +803,10 @@ styles trim English fillers (um, uh, er, ah) only in English, Nordic ones (eh,
 ehm, øh, hm) in Norwegian, Danish and Swedish, Spanish ones (eh, em, mmm) in
 Spanish, German ones (äh, ähm, öhm) in German, and none elsewhere (Norwegian
 "er" is "is", Portuguese "um" is "a"); translation's source is the dictation
-language rather than a guess. Custom vocabulary works in any language.
+language rather than a guess. On Automatic, the 14-language speech model names that
+language itself: the one it scores highest at its prompt's language slot, when every
+non-empty chunk agrees (`CohereNanoRuntime.transcribe`, `lastTranscriptLanguage`). Custom
+vocabulary works in any language.
 
 ## Voice isolation (Settings › Labs › Voice isolation)
 
