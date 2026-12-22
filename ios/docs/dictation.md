@@ -550,8 +550,9 @@ has 118 MB; the model needs 131 MB, …" (the limit it records at each open) and
 had 41 MB free when it last opened; loading the model needs 58 MB, …" (`keyboardStateFree`,
 written with `shortOfMemory` by the budget check, not after a memory warning); without them
 the same words without numbers. A switch turned on by hand downloads at once on any
-connection and whatever space is free, but never where the keyboard measured under 131 MB
-(`KeyboardParakeetDownload.downloads`); before the keyboard has ever opened it still
+connection and whatever space is free, but never where another engine takes the keyboard
+(Two-language dictation or Multilingual), dictation isn't English, or the keyboard measured
+under 131 MB (`KeyboardParakeetDownload.downloads`); before the keyboard has ever opened it still
 downloads at once. Where English's model is on the iPhone and the keyboard is too small for
 it, the line offers **Remove (464 MB)** (the folder's size on disk), which deletes it as
 turning the switch off does, with the switch left on; never by itself, not while Hex

@@ -2305,6 +2305,8 @@ final class DictationControllerTests: XCTestCase {
         // keyboard measured that it can't use it (an iPhone 14 on TestFlight 153 had 464 MB it
         // could never load); before the keyboard has measured anything, still at once.
         XCTAssertFalse(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .keyboardTooSmall))
+        XCTAssertFalse(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .otherEngine))
+        XCTAssertFalse(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .notEnglish))
         XCTAssertTrue(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .notOnWiFi))
         XCTAssertTrue(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .needsSpace))
         XCTAssertTrue(KeyboardParakeetDownload.downloads(turnedOnByHand: true, hold: .keyboardNotMeasured))

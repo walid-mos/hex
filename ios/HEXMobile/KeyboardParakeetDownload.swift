@@ -205,11 +205,18 @@ final class KeyboardParakeetDownload {
     }
 
     /// Turned on by hand: at once, on any connection and whatever space is free, but never
-    /// where the keyboard measured that it can't use it (`keyboardTooSmall`), so not again
-    /// after Remove there either; before the keyboard has measured anything, still at once.
-    /// Otherwise only with nothing holding it.
+    /// where another engine takes the keyboard (`otherEngine`), dictation isn't English
+    /// (`notEnglish`), or the keyboard measured that it can't use it (`keyboardTooSmall`), so
+    /// not again after Remove or while Multilingual is picked; before the keyboard has
+    /// measured anything, still at once. Otherwise only with nothing holding it.
     nonisolated static func downloads(turnedOnByHand: Bool, hold: Hold?) -> Bool {
-        turnedOnByHand ? hold != .keyboardTooSmall : hold == nil
+        guard turnedOnByHand else { return hold == nil }
+        switch hold {
+        case nil, .keyboardNotMeasured, .notOnWiFi, .needsSpace:
+            return true
+        case .otherEngine, .notEnglish, .keyboardTooSmall:
+            return false
+        }
     }
 
     /// Whether a connection lets the download start by itself: up, not expensive (a personal
@@ -284,8 +291,8 @@ final class KeyboardParakeetDownload {
         let running = task
         task = nil
         running?.cancel()
-        await running?.value
         state = .idle
+        await running?.value
     }
 
     func retry() {
@@ -392,11 +399,11 @@ struct KeyboardParakeetStatus: View {
                         .foregroundStyle(HexTheme.textBase)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("keyboard-parakeet-status")
-                    if case .downloading(let fraction) = download.state {
+                    if !multilingual, case .downloading(let fraction) = download.state {
                         ProgressView(value: fraction)
                             .tint(HexTheme.textBase)
                     }
-                    if case .failed = download.state {
+                    if !multilingual, case .failed = download.state {
                         Button("Try again") { download.retry() }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(HexTheme.textBase)

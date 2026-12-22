@@ -30,10 +30,11 @@ enum SpeechModelChoice: String, CaseIterable, Hashable {
         }
     }
 
-    /// Picked in Settings: Multilingual downloads beside the engine Hex dictates with, on Wi-Fi
-    /// or after Use mobile data; English stops that download (deleted unless complete) and gets
-    /// English's model as Speech model in keyboard does. The model picked before stays, and keeps
-    /// dictating English, until the new one is downloaded and has loaded once (`unpicked`).
+    /// Picked in Settings: Multilingual stops any English download in flight and downloads
+    /// beside the engine Hex dictates with, on Wi-Fi or after Use mobile data; English stops
+    /// that download (deleted unless complete) and gets English's model as Speech model in
+    /// keyboard does. The model picked before stays, and keeps dictating English, until the new
+    /// one is downloaded and has loaded once (`unpicked`).
     /// Use mobile data was for the other model's download: this one asks again.
     @MainActor
     func select() {
@@ -41,7 +42,11 @@ enum SpeechModelChoice: String, CaseIterable, Hashable {
         SpeechModelDownloadNetwork.shared.forgetMobileData()
         MultilingualParakeetSettings().isEnabled = self == .multilingual
         DictationController.shared.multilingualParakeetChanged()
-        DictationController.shared.startKeyboardParakeetDownloadIfWanted()
+        if self == .multilingual {
+            Task { await KeyboardParakeetDownload.shared.stop() }
+        } else {
+            DictationController.shared.startKeyboardParakeetDownloadIfWanted()
+        }
     }
 }
 
